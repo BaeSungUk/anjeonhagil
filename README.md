@@ -18,6 +18,31 @@
 - Node.js · Express · Python
 - Supabase · 카카오 지도 · A* · Yen
 
+## 프로젝트 구성
+
+| 폴더 | 역할 |
+| --- | --- |
+| `apps/frontend_mobile/` | 사용자용 경로 검색·비교 화면 |
+| `apps/frontend_admin/` | 관리자 웹 |
+| `apps/backend/` | 인증·검색·경로 API |
+| `ml/` | 경로 평가 모델 관련 코드 |
+| `database/` | 데이터베이스 관련 파일 |
+| `docs/` | 설계·변경·시연 문서 |
+
+## 빠른 시작
+
+Node.js 24+, Python 3.12, 앱별 `.env`와 원본 도로 데이터가 필요합니다. 환경변수는 `.env.example`의 빈 항목에 본인의 값을 넣습니다.
+
+```powershell
+npm ci
+.\scripts\setup-python.ps1
+.\scripts\import-routing-data.ps1 -ArchivePath 'C:\자료\도로데이터.zip'
+npm run doctor -- --db
+npm start -- --api-port=3001
+```
+
+사용자 화면은 `http://localhost:5173`, 관리자 화면은 `http://localhost:5174`에서 확인합니다. 공유 Supabase를 사용한다면 DB 초기화·재적재를 실행하지 마세요.
+
 ## 실행 방법과 상세 문서
 
 설치 순서, 환경변수, 디렉터리 구성과 팀 정보는 [프로젝트 가이드](PROJECT_GUIDE.md)를 참고하세요.
