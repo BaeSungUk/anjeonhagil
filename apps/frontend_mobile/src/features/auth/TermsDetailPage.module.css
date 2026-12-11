@@ -1,0 +1,21 @@
+.page {
+    display: flex;
+    flex-direction: column;
+    height: calc(var(--layout-max-height) - var(--statusbar-height));
+    min-height: 0;
+    overflow: hidden;
+}
+
+.content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-4) var(--space-6) var(--space-6);
+}
+
+.body {
+    font-size: var(--font-size-base);
+    color: var(--color-text);
+    line-height: 1.6;
+    white-space: pre-line;
+}

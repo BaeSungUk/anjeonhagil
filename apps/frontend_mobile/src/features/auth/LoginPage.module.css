@@ -1,0 +1,69 @@
+.page {
+    display: flex;
+    flex-direction: column;
+    height: calc(var(--layout-max-height) - var(--statusbar-height));
+}
+
+.content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 var(--space-6);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.loginBtn {
+    margin-top: 16px;
+}
+
+.linkRow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+}
+
+.link {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-sub);
+    cursor: pointer;
+    transition: color var(--transition-fast);
+}
+
+.link:hover {
+    color: var(--color-text-faint);
+}
+
+.linkDivider {
+    width: 1px;
+    height: 12px;
+    background: var(--color-border-gray);
+}
+
+.divider {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--color-text-sub);
+    font-size: var(--font-size-sm);
+    margin: var(--space-2) 0;
+}
+
+.divider::before,
+.divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--color-border-gray);
+}
+
+.socialRow {
+    display: flex;
+    justify-content: center;
+    gap: var(--space-4);
+}

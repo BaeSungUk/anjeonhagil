@@ -1,0 +1,21 @@
+.layout {
+    min-height: 100vh;
+
+    background: var(--color-bg-page);
+}
+
+
+
+.mainArea {
+    min-width: 0;
+    min-height: 100vh;
+
+    margin-left: var(--admin-sidebar-width);
+}
+
+
+.content {
+    min-height: calc(100vh - var(--admin-header-height));
+
+    padding: var(--admin-content-padding);
+}
