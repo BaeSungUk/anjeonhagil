@@ -9,6 +9,7 @@ import { createFavorite, deleteFavorite, getFavorites } from '../favorites/api.j
 import { buildFavoriteLocationResult, createFavoriteMarkerImage, findFavoriteForPlace, toFavoriteMarkerLocations } from '../favorites/favoriteContract.js'
 import { PLACE_TYPE_LABELS } from '../favorites/favoriteName.js'
 import styles from './HomePage.module.css'
+import markerStyles from '../../components/map/MapMarkers.module.css'
 
 const DEFAULT_CENTER = { lat: 37.4979, lng: 127.0276 }
 
@@ -29,6 +30,10 @@ function HomePage() {
     const [busy, setBusy] = useState(false)
     const [message, setMessage] = useState('')
     const [mapError, setMapError] = useState('')
+    const [currentPosition, setCurrentPosition] = useState(null)
+    const [locationError, setLocationError] = useState('')
+    const centeredCurrentLocationRef = useRef(false)
+    
     const [favorites, setFavorites] = useState([])
     const [favoriteBusy, setFavoriteBusy] = useState(false)
     const [favoriteError, setFavoriteError] = useState('')
@@ -37,6 +42,7 @@ function HomePage() {
     const editingFavoriteId = location.state?.editingFavoriteId
     const selectingFavoriteLocation = Boolean(location.state?.placeType) && !editingFavoriteId
     const selectedFavorite = findFavoriteForPlace(favorites, selected)
+
 
     useEffect(() => {
         let active = true
@@ -52,11 +58,91 @@ function HomePage() {
             active = false
         }
     }, [])
+    
+    useEffect(() => {
+        if (!window.isSecureContext || !navigator.geolocation) {
+            setLocationError('현위치를 사용할 수 없어요.')
+            return
+        }
+
+        navigator.geolocation.getCurrentPosition(
+            (position) => {
+                setCurrentPosition({
+                    lat: position.coords.latitude,
+                    lng: position.coords.longitude,
+                    accuracy: position.coords.accuracy,
+                })
+                setLocationError('')
+            },
+            () => {
+                setLocationError('현위치를 가져오지 못했어요.')
+            },
+            {
+                enableHighAccuracy: true,
+                maximumAge: 0,
+                timeout: 10000,
+            },
+        )
+    }, [])
+
+    useEffect(() => {
+        if (!ready || !currentPosition || !sdkRef.current) return
+        if (centeredCurrentLocationRef.current) return
+
+        const { kakao, map } = sdkRef.current
+        const position = new kakao.maps.LatLng(currentPosition.lat, currentPosition.lng)
+
+        map.setLevel(3)
+        map.panTo(position)
+
+        centeredCurrentLocationRef.current = true
+    }, [ready, currentPosition])
+
+    // 지도에 현위치 표시
+    useEffect(() => {
+        if (!ready || !currentPosition || !sdkRef.current) return
+
+        const { kakao, map } = sdkRef.current
+        const here = new kakao.maps.LatLng(
+            currentPosition.lat,
+            currentPosition.lng,
+        )
+
+        const dot = document.createElement('span')
+        dot.setAttribute('aria-label', '현위치')
+        dot.className = markerStyles.currentDot
+
+        const currentLocationMarker = new kakao.maps.CustomOverlay({
+            map,
+            position: here,
+            content: dot,
+            zIndex: 10,
+        })
+
+        const accuracyCircle = Number.isFinite(currentPosition.accuracy)
+            ? new kakao.maps.Circle({
+                map,
+                center: here,
+                radius: Math.min(currentPosition.accuracy, 200),
+                strokeWeight: 1,
+                strokeColor: '#1476e8',
+                strokeOpacity: 0.3,
+                fillColor: '#1476e8',
+                fillOpacity: 0.08,
+            })
+            : null
+
+        return () => {
+            currentLocationMarker.setMap(null)
+            accuracyCircle?.setMap(null)
+        }
+    }, [ready, currentPosition])
 
     useEffect(() => {
         let cancelled = false
         let cleanup = () => {}
         setMapError('')
+        centeredCurrentLocationRef.current = false
         setReady(false)
         loadKakaoMaps().then((kakao) => {
             if (cancelled || !mapContainerRef.current) return
@@ -87,7 +173,7 @@ function HomePage() {
                     }
                     setMessage('')
                     setSelected({
-                        placeName: data[0].road_address?.building_name || '선택한 위치', address,
+                        placeName: data[0].road_address?.building_name || address, address,
                         latitude: latLng.getLat(), longitude: latLng.getLng(),
                     })
                 })
@@ -273,11 +359,10 @@ function HomePage() {
         <div className={styles.page+' journey-wide'}>
             <div ref={mapContainerRef} className={styles.map} aria-label="위치를 선택할 카카오 지도" />
             <section className={styles.searchPanel} aria-label="장소 검색">
-                <div className={styles.brand}><strong>안전하길</strong><span>어디로 떠나시나요?</span></div>
                 <form className={styles.searchForm} onSubmit={search} role="search">
                     <input
                         aria-label="장소 검색어"
-                        placeholder="카페, 미용실 등 장소를 입력하세요"
+                        placeholder="안전하길 검색"
                         autoComplete="off"
                         value={query}
                         onChange={(event) => changeQuery(event.target.value)}
@@ -293,7 +378,7 @@ function HomePage() {
                     />
                     <Button type="submit" size="sm" disabled={!ready || !query.trim()}>검색</Button>
                 </form>
-                <p className={styles.hint} role="status">{mapError ? '지도를 불러오지 못했어요.' : message || (ready ? '지도를 누르거나 장소를 검색해 위치를 선택하세요.' : '지도를 불러오고 있어요.')}</p>
+                <p className={styles.hint} role="status">{mapError ? '지도를 불러오지 못했어요.' : locationError || message || (ready ? '지도를 누르거나 장소를 검색해 위치를 선택하세요.' : '지도를 불러오고 있어요.')}</p>
                 {results.length > 0 && (
                     <ul className={`${styles.results} hide-scrollbar`} aria-label="장소 검색 결과">
                         {results.map((result) => (
@@ -310,7 +395,7 @@ function HomePage() {
             {mapError && <div className={styles.selection} role="alert"><p>{mapError}</p><Button onClick={() => setAttempt(value => value + 1)}>다시 시도</Button></div>}
             {selected && (
                 <section className={styles.selection} aria-label="선택한 장소">
-                    <button className={styles.sheetToggle} aria-expanded={selectionExpanded} onClick={()=>setSelectionExpanded(v=>!v)}>{selectionExpanded?'장소 정보 접기':'장소 정보 펼치기'}</button>
+                    {/* <button className={styles.sheetToggle} aria-expanded={selectionExpanded} onClick={()=>setSelectionExpanded(v=>!v)}>{selectionExpanded?'▼ 장소 정보 접기':'▲ 장소 정보 펼치기'}</button> */}
                     <div className={styles.selectionHeader}>
                         <div className={styles.selectionText}>
                             <strong>{selected.placeName}</strong>
@@ -337,12 +422,11 @@ function HomePage() {
                             disabled={busy || !hasSelectedLocation(selected)}
                             onClick={completeFavoriteLocationSelection}
                         >
-                            {editingFavoriteId ? '이 위치로 변경' : `이 위치를 ${PLACE_TYPE_LABELS[placeType]}로 등록`}
+                            {editingFavoriteId ? '이 위치로 변경' : `${PLACE_TYPE_LABELS[placeType]}(으)로 등록`}
                         </Button>
                     )}
                     {!editingFavoriteId && !selectingFavoriteLocation && (
-                        <div className={styles.routeControls}>
-
+                        <div>
                             <Button
                                 className={styles.safeRouteButton}
                                 fullWidth
@@ -350,7 +434,7 @@ function HomePage() {
                                 onClick={() => navigate('/search', {
                                     state: buildSafeRouteSearchState(selected),
                                 })}
-                            >내게 편한 길 찾기</Button>
+                            >경로 검색</Button>
                         </div>
                     )}
                 </section>

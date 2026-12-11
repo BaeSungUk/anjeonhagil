@@ -9,14 +9,19 @@ import styles from './MyPage.module.css'
 import { Modal } from '../../components/common/index.js'
 import SocialReauthModal from './Modal/SocialReauthModal.jsx'
 import { withdrawMyAccount } from './api.js'
+import SurveySavedNotice from './SurveySavedNotice.jsx'
 
 
 const MENU_ITEMS = [
-    {id:'routes',title:'최근 경로',description:'검색한 경로와 실제 선택 기록'},
     {
         id: 'profile',
         title: '프로필 관리',
         description: '닉네임, 비밀번호 변경',
+    },
+    {
+        id: 'routes',
+        title: '최근 경로',
+        description: '검색한 경로와 실제 선택 기록'
     },
     {
         id: 'survey',
@@ -27,7 +32,7 @@ const MENU_ITEMS = [
         id: 'support',
         title: '도움말 / 지원',
         description: '공지사항 / 문의하기 / 약관 및 개인정보',
-    },
+    }
 ]
 
 function MyPage() {
@@ -114,6 +119,7 @@ function MyPage() {
 
     return (
         <div className={styles.page}>
+            <SurveySavedNotice/>
             <header className={styles.header}>
                 <h1>마이페이지</h1>
             </header>

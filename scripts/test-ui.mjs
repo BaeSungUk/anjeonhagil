@@ -10,7 +10,7 @@ const admin=createClient(env.SUPABASE_URL,env.SUPABASE_SECRET_KEY,{auth:{persist
 const base=process.argv.find(v=>v.startsWith('--url='))?.slice(6)||'http://localhost:5173'
 const email='ag-ui-'+randomUUID()+'@example.test',password=randomBytes(24).toString('base64url')
 const out='.test-tools/ui-results';mkdirSync(out,{recursive:true})
-let userId,browser,page,passed=0,cardCount=0
+let userId,browser,page,context,closing=false,passed=0,cardCount=0
 const q4Only=process.argv.includes('--q4-only')
 const errors=[],providerFailures=[]
 async function assertPageScroll(url,label){
@@ -39,7 +39,19 @@ try{
     if(created.error)throw new Error('UI test account creation failed: '+created.error.code)
     userId=created.data.user.id
     browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true})
-    const context=await browser.newContext({viewport:{width:1280,height:1000},locale:'ko-KR'})
+    context=await browser.newContext({viewport:{width:1280,height:1000},locale:'ko-KR'})
+    const testApi=process.argv.find(v=>v.startsWith('--api-url='))?.slice(10)
+    if(testApi)await context.route(url=>['localhost','127.0.0.1'].includes(url.hostname)&&url.pathname.startsWith('/api/'),async route=>{
+        const url=new URL(route.request().url())
+        try{
+            const response=await route.fetch({url:testApi.replace(/\/$/,'')+url.pathname.slice(4)+url.search,timeout:30000})
+            await route.fulfill({response})
+        }catch(error){
+            const kind=/closed|disposed|cancel|abort/i.test(error.message)?'CANCELED':/timeout/i.test(error.message)?'TIMEOUT':'NETWORK'
+            if(!closing)errors.push(`LOCAL_TEST_API_FORWARD_FAILED:${url.pathname}:${kind}`)
+            await route.abort().catch(()=>{})
+        }
+    })
     page=await context.newPage();page.setDefaultTimeout(30000)
     // Deterministic foreground GPS callbacks exercise production hook and cleanup.
     await page.addInitScript(()=>{
@@ -60,45 +72,44 @@ try{
     await page.getByRole('button',{name:/^전체 동의/}).click()
     await page.getByRole('button',{name:'동의하고 가입 완료',exact:true}).click()
     await page.waitForURL('**/location-permission')
-    await page.getByRole('button',{name:'출발지를 직접 입력할게요'}).click()
+    await page.getByRole('button',{name:'위치 권한 허용 거부'}).click()
     await page.getByRole('button',{name:'시작하기',exact:true}).click()
-    await page.getByLabel('운전 빈도').selectOption('daily')
-    const ranks=['2','0','1','0','0','3']
-    for(let i=0;i<6;i++)await page.locator('select').nth(i+1).selectOption(ranks[i])
+    await page.getByRole('button',{name:'거의 매일',exact:true}).click()
+    for(const label of ['좁은 도로·골목길','복잡한 교차로','어린이 보호시설 주변'])await page.getByRole('button',{name:label,exact:true}).click()
     assert.equal(await page.getByText(/^Q3\./).count(),0);passed++
     await page.setViewportSize({width:390,height:430});await assertPageScroll(null,'온보딩 설문');await page.setViewportSize({width:1280,height:1000})
     await page.screenshot({path:out+'/01-survey.png',fullPage:true})
     await page.getByRole('button',{name:'다음',exact:true}).click()
     for(let i=0;i<4;i++){
         await page.getByText('경로 비교 설문 '+(i+1)+' / 4',{exact:true}).waitFor()
-        await page.waitForFunction(()=>document.querySelector('.q4-step')?.scrollTop===0)
+        await page.waitForFunction(()=>document.querySelector('[data-testid="q4-step"]')?.scrollTop===0)
         if(i===0){
-            await page.locator('.q4-options').waitFor()
-            assert.equal(await page.locator('.q4-option .q4-focus').count(),2)
-            assert.equal(await page.locator('.q4-option .feature-values').count(),0)
-            assert.equal(await page.locator('.q4-details').getAttribute('open'),null)
-            assert.ok(await page.locator('.q4-progress').evaluate(el=>el.getBoundingClientRect().height>=5))
+            await page.locator('[data-testid="q4-options"]').waitFor()
+            assert.equal(await page.locator('[data-testid="q4-option"] [data-testid="q4-focus"]').count(),2)
+            assert.equal(await page.locator('[data-testid="q4-option"] .feature-values').count(),0)
+            assert.equal(await page.locator('[data-testid="q4-details"]').getAttribute('open'),null)
+            assert.ok(await page.locator('[data-testid="q4-progress"]').evaluate(el=>el.getBoundingClientRect().height>=5))
             await page.setViewportSize({width:360,height:740})
-            assert.ok(await page.locator('.q4-step').evaluate(el=>el.scrollWidth<=el.clientWidth))
-            await page.locator('.q4-details summary').click()
-            assert.equal(await page.locator('.q4-details tbody tr').count(),5)
-            assert.ok(await page.locator('.q4-step').evaluate(el=>el.scrollWidth<=el.clientWidth))
-            await page.locator('.q4-details summary').click()
-            await page.locator('.q4-title').scrollIntoViewIfNeeded()
+            assert.ok(await page.locator('[data-testid="q4-step"]').evaluate(el=>el.scrollWidth<=el.clientWidth))
+            await page.locator('[data-testid="q4-details"] summary').click()
+            assert.equal(await page.locator('[data-testid="q4-details"] tbody tr').count(),6)
+            assert.ok(await page.locator('[data-testid="q4-step"]').evaluate(el=>el.scrollWidth<=el.clientWidth))
+            await page.locator('[data-testid="q4-details"] summary').click()
+            await page.locator('[data-testid="q4-title"]').scrollIntoViewIfNeeded()
             await page.screenshot({path:out+'/02-q4-mobile.png',fullPage:true})
-            await page.locator('.q4-options').screenshot({path:out+'/02-q4-cards.png'})
+            await page.locator('[data-testid="q4-options"]').screenshot({path:out+'/02-q4-cards.png'})
             await page.setViewportSize({width:1280,height:1000})
             await page.screenshot({path:out+'/02-q4.png',fullPage:true});passed+=6
         }
-        if(i===2)await page.getByRole('button',{name:'판단하기 어려워요',exact:true}).click()
-        else await page.locator('.q4-option').nth(i%2).click()
-        await page.getByRole('button',{name:i===3?'설정 완료':'다음 문항',exact:true}).click();passed++
+        if(i===2)await page.getByRole('button',{name:'상관없음',exact:true}).click()
+        else await page.locator('[data-testid="q4-option"]').nth(i%2).click()
+        await page.getByRole('button',{name:i===3?'설정 완료':'다음',exact:true}).click();passed++
     }
-    await page.getByRole('heading',{name:'시간·거리 선호',exact:true}).waitFor()
-    await page.getByText(/^시간 · /).waitFor();passed++
+    await page.getByRole('heading',{name:'나의 운전 선호',exact:true}).waitFor()
+    await page.getByText(/평가가 비슷한 경로에서만|기본 추천을 유지해요/).waitFor();passed++
     await page.setViewportSize({width:360,height:740})
-    assert.ok(await page.locator('.q4-summary').evaluate(el=>el.scrollWidth<=el.clientWidth));passed++
-    await page.locator('.q4-summary').screenshot({path:out+'/11-q4-summary.png'})
+    assert.ok(await page.locator('[data-testid="q4-summary"]').evaluate(el=>el.scrollWidth<=el.clientWidth));passed++
+    await page.locator('[data-testid="q4-summary"]').screenshot({path:out+'/11-q4-summary.png'})
     await page.getByRole('button',{name:'안전하길 시작하기',exact:true}).click()
     await page.waitForURL('**/home');passed++
     if(!q4Only){
@@ -116,13 +127,28 @@ try{
     await page.getByRole('button',{name:'예시 구간 A',exact:true}).click()
     await page.locator('.route-card').first().waitFor({timeout:60000})
     const choose=page.getByRole('button',{name:'이 경로 선택하기',exact:true})
-    await choose.waitFor();await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='이 경로 선택하기'&&!b.disabled))
+    await choose.waitFor();assert.equal(await choose.isDisabled(),true);passed++
+    await page.locator('.route-card>button').first().click()
+    await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='이 경로 선택하기'&&!b.disabled))
     cardCount=await page.locator('.route-card').count();assert.ok(cardCount>=1&&cardCount<=3);passed++
     assert.equal(await page.locator('.route-badge').count(),1);passed++
     if(cardCount>1){assert.equal(await page.locator('.route-card').getByText(/^최단시간 후보 대비/).count(),cardCount-1);passed++}
     await page.waitForFunction(()=>Boolean(window.kakao?.maps?.Map),{timeout:30000});passed++
     await page.screenshot({path:out+'/03-route-comparison.png',fullPage:true})
     await choose.click();await page.getByText('경로 선택을 저장했어요',{exact:true}).waitFor();passed++
+    const searchId=new URL(page.url()).searchParams.get('search')
+    const choiceRow=await admin.from('ag_choices').select('exposure_id,selected_candidate_id').eq('user_id',userId).eq('search_id',searchId).single()
+    assert.ifError(choiceRow.error)
+    const exposureRow=await admin.from('ag_exposures').select('displayed_candidate_ids,context').eq('exposure_id',choiceRow.data.exposure_id).single()
+    assert.ifError(exposureRow.error)
+    assert.equal(exposureRow.data.context.policy,'visible_cards_v2')
+    assert.equal(exposureRow.data.context.autoSelected,false)
+    assert.equal(exposureRow.data.context.selectionSource,'card')
+    assert.ok(exposureRow.data.displayed_candidate_ids.includes(choiceRow.data.selected_candidate_id));passed+=4
+    if(cardCount===3){assert.ok(exposureRow.data.displayed_candidate_ids.length<3,'unseen cards must not be recorded');passed++}
+    // await page.getByText(/^부담 구간 미리보기/).click()
+    await page.locator('.burden-timeline button').first().click()
+    await page.screenshot({path:out+'/12-burden-focus.png',fullPage:true});passed++
     const savedUrl=page.url();assert.ok(savedUrl.includes('search='))
     await page.reload();await page.getByText('경로 선택을 저장했어요',{exact:true}).waitFor();passed++
     await page.setViewportSize({width:390,height:844});await page.screenshot({path:out+'/04-mobile-selected-route.png',fullPage:true})
@@ -139,17 +165,17 @@ try{
     await page.getByRole('button',{name:'음성 꺼짐',exact:true}).click()
     await page.waitForFunction(()=>window.__speech.length>0);passed++
     await page.waitForFunction(()=>Number(document.querySelector('progress').value)>0);passed++
-    assert.ok(await page.locator('.navigation-instruction').evaluate(el=>{const r=el.getBoundingClientRect();el.style.pointerEvents='auto';const visible=el.contains(document.elementFromPoint(r.x+30,r.y+20));el.style.removeProperty('pointer-events');return visible}),'guidance banner must be above map');passed++
+    assert.ok(await page.locator('[data-testid="navigation-instruction"]').evaluate(el=>{const r=el.getBoundingClientRect();el.style.pointerEvents='auto';const visible=el.contains(document.elementFromPoint(r.x+30,r.y+20));el.style.removeProperty('pointer-events');return visible}),'guidance banner must be above map');passed++
     await page.screenshot({path:out+'/09-navigation-mobile.png',fullPage:true})
     await page.setViewportSize({width:360,height:640})
-    const mobileOverflow=await page.evaluate(()=>({page:document.querySelector('.navigation-page').scrollWidth,viewport:document.documentElement.clientWidth,body:document.body.scrollWidth}))
+    const mobileOverflow=await page.evaluate(()=>({page:document.querySelector('[data-testid="navigation-page"]').scrollWidth,viewport:document.documentElement.clientWidth,body:document.body.scrollWidth}))
     assert.ok(mobileOverflow.page<=mobileOverflow.viewport&&mobileOverflow.body<=mobileOverflow.viewport,JSON.stringify(mobileOverflow));passed++
     await page.setViewportSize({width:1280,height:900})
     await page.waitForFunction(()=>{
-        const page=document.querySelector('.navigation-page'),logo=document.querySelector('img[alt="안전하길 로고"]')
+        const page=document.querySelector('[data-testid="navigation-page"]'),logo=document.querySelector('img[alt="안전하길 로고"]')
         return page&&page.getBoundingClientRect().width<=402&&getComputedStyle(logo).display!=='none'
     })
-    assert.ok(await page.locator('.navigation-stage').evaluate(el=>el.getBoundingClientRect().width<=402));passed++
+    assert.ok(await page.locator('[data-testid="navigation-stage"]').evaluate(el=>el.getBoundingClientRect().width<=402));passed++
     await page.screenshot({path:out+'/10-navigation-desktop.png',fullPage:true})
     await page.clock.install()
     await page.clock.runFor(Math.ceil(guidance.candidate.internal_duration_s*1000/16)+2000)
@@ -183,7 +209,7 @@ try{
     await page.getByRole('button',{name:'이 경로 안내 시작',exact:true}).click()
     await page.getByRole('button',{name:'GPS 안내 시작',exact:true}).click()
     await sendFix(lng,lat)
-    await page.getByRole('button',{name:'현재 위치에서 다시 검색',exact:true}).click()
+    await page.getByRole('button',{name:'현위치에서 다시 검색',exact:true}).click()
     await page.getByRole('button',{name:'이 경로 선택하기',exact:true}).waitFor({timeout:60000})
     assert.notEqual(page.url(),savedUrl);assert.equal(await page.evaluate(()=>window.__gps.watches.size),0);passed++
     // Actual Chrome geolocation API (CDP coordinates) in addition to deterministic callback tests.
@@ -194,12 +220,12 @@ try{
     await page.getByRole('button',{name:'이 경로 안내 시작',exact:true}).click()
     await page.evaluate(()=>{window.__gps.native=true})
     await page.getByRole('button',{name:'GPS 안내 시작',exact:true}).click()
-    await page.waitForFunction(()=>!document.querySelector('.navigation-warning'))
+    await page.waitForFunction(()=>!document.querySelector('[data-testid="navigation-warning"]'))
     assert.equal(await page.evaluate(()=>window.__gps.watches.size),1);passed++
     await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))})
     await page.getByText(/화면이 숨겨져/).waitFor();assert.equal(await page.evaluate(()=>window.__gps.watches.size),0);passed++
     await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'))})
-    await page.waitForFunction(()=>!document.querySelector('.navigation-warning'))
+    await page.waitForFunction(()=>!document.querySelector('[data-testid="navigation-warning"]'))
     assert.equal(await page.evaluate(()=>window.__gps.watches.size),1);passed++
     await page.getByRole('button',{name:'안내 종료',exact:true}).click();await page.getByRole('button',{name:'종료하기',exact:true}).click()
     assert.equal(await page.evaluate(()=>window.__gps.watches.size),0);assert.ok(await page.evaluate(()=>window.__speechCancels)>0);passed++
@@ -211,29 +237,40 @@ try{
     await assertPageScroll(base+'/terms/service','긴 약관')
     await page.setViewportSize({width:390,height:844})
     await page.goto(base+'/my/driving-preferences')
-    await page.getByText('행동 개인화',{exact:false}).waitFor();passed++
+    await page.getByText('추천 개인화 설정',{exact:false}).waitFor();passed++
     await page.screenshot({path:out+'/05-personalization.png',fullPage:true})
     }
     const choices=await admin.from('ag_choices').select('*',{count:'exact',head:true}).eq('user_id',userId)
     const q4=await admin.from('ag_q4_sessions').select('session_id,case_set_version').eq('user_id',userId).single()
-    assert.equal(q4.data.case_set_version,'q4_real_routes_20260917');passed++
+    assert.equal(q4.data.case_set_version,'q4_joint_training_20260917_v1');passed++
     const answers=await admin.from('ag_q4_responses').select('answer').eq('session_id',q4.data.session_id)
     assert.equal(choices.count,q4Only?0:1);assert.equal(answers.data.length,4);assert.ok(answers.data.some(a=>a.answer==='UNSURE'));passed+=3
     await page.goto(base+'/my/driving-preferences')
-    await page.getByLabel('시간·거리 설문을 추천에 참고').click()
-    await page.getByText('시간·거리 선호 반영을 껐어요.',{exact:true}).waitFor();passed++
-    assert.equal(await page.getByLabel('시간·거리 설문을 추천에 참고').isChecked(),false)
-    await page.getByLabel('시간·거리 설문을 추천에 참고').click()
-    await page.getByText('시간·거리 선호 반영을 껐어요.',{exact:true}).waitFor({state:'hidden'});passed++
-    assert.equal(await page.getByLabel('시간·거리 설문을 추천에 참고').isChecked(),true)
-    await page.getByRole('button',{name:'경로 비교 설문 다시하기',exact:true}).click()
+    await page.getByText('나의 운전 선호',{exact:true}).waitFor();passed++
+    assert.equal(await page.getByLabel('이전 설문 결과를 추천에 참고').count(),0);passed++
+    await page.getByRole('button',{name:'경로 비교 다시 하기',exact:true}).click()
     await page.getByRole('button',{name:'새 설문 시작',exact:true}).click()
     await page.getByText('경로 비교 설문 1 / 4',{exact:true}).waitFor();passed++
-    await page.getByRole('button',{name:'판단하기 어려워요',exact:true}).click()
-    await page.getByRole('button',{name:'다음 문항',exact:true}).click()
+    await page.getByRole('button',{name:'상관없음',exact:true}).click()
+    await page.getByRole('button',{name:'다음',exact:true}).click()
     await page.getByText('경로 비교 설문 2 / 4',{exact:true}).waitFor()
     await page.reload()
+    await page.getByRole('button',{name:'경로 비교 이어서 하기',exact:true}).click()
     await page.getByText('경로 비교 설문 2 / 4',{exact:true}).waitFor();passed++
+    for(let i=1;i<4;i++){
+        await page.getByRole('button',{name:'상관없음',exact:true}).click()
+        await page.getByRole('button',{name:i===3?'변경사항 저장':'다음',exact:true}).click()
+    }
+    await page.waitForURL('**/my');await page.getByRole('status').filter({hasText:'변경사항이 저장되었습니다.'}).waitFor();passed++
+    await page.goto(base+'/my/driving-preferences')
+    await page.getByRole('button',{name:'주 1회 이상',exact:true}).click()
+    await page.getByRole('button',{name:'저장하고 경로 비교',exact:true}).click()
+    await page.getByText('경로 비교 설문 1 / 4',{exact:true}).waitFor();passed++
+    for(let i=0;i<4;i++){
+        await page.getByRole('button',{name:'상관없음',exact:true}).click()
+        await page.getByRole('button',{name:i===3?'변경사항 저장':'다음',exact:true}).click()
+    }
+    await page.waitForURL('**/my');await page.getByRole('status').filter({hasText:'변경사항이 저장되었습니다.'}).waitFor();passed++
     assert.deepEqual(errors,[]);assert.deepEqual(providerFailures,[]);passed+=2
     const report={passed,cardCount,providerFailures,pageErrors:errors,scope:'real Chrome + local API + Supabase, temporary account'}
     writeFileSync(out+(q4Only?'/report-q4.json':'/report.json'),JSON.stringify(report,null,2));console.log(report)
@@ -241,6 +278,8 @@ try{
     if(page){await page.screenshot({path:out+'/failure.png',fullPage:true}).catch(()=>{});writeFileSync(out+'/failure.txt',error.message+'\n'+page.url()+'\n'+JSON.stringify({errors,providerFailures}))}
     throw error
 }finally{
+    closing=true
+    await context?.unrouteAll({behavior:'ignoreErrors'})
     await browser?.close()
     if(userId){await new Promise(r=>setTimeout(r,1500));const {error}=await admin.auth.admin.deleteUser(userId);if(error)console.error('UI test account cleanup failed:',userId,error.code)}
 }

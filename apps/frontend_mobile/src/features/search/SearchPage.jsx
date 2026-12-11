@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { IoClose, IoSearchOutline, IoTimeOutline, IoHomeOutline, IoBusinessOutline } from 'react-icons/io5'
 import { FaLocationDot } from 'react-icons/fa6'
 import { loadKakaoMaps } from '../../lib/kakaoMaps.js'
-import { buildRouteSearchFields, toSelectedPlace, hasSelectedLocation } from '../../lib/placeSelection.js'
+import { buildRouteSearchFields,toSelectedPlace, toCurrentLocation, hasSelectedLocation, hasRouteLocation, } from '../../lib/placeSelection.js'
 import BottomNav from '../../components/layout/BottomNav.jsx'
 import { getFavorites } from '../favorites/api.js'
 import { loadRecentSearches, addRecentSearch, removeRecentSearch, clearRecentSearches } from './recentSearches.js'
@@ -63,8 +63,11 @@ function SearchPage() {
 
     useEffect(() => {
         navigator.geolocation?.getCurrentPosition(
-            (position) => setCurrentPosition({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
-            () => setCurrentPosition(null),
+            (position) => setCurrentPosition({
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude,
+                accuracy: position.coords.accuracy,
+            }),
         )
     }, [])
 
@@ -124,26 +127,51 @@ function SearchPage() {
 
     const selectShortcut = (place) => resolveField(activeField, place)
 
-    // 출발지를 안 정했으면 현재 위치를 출발지로 대신 사용
-    const canSearchRoute = hasSelectedLocation(destination.place) && (hasSelectedLocation(origin.place) || Boolean(currentPosition))
+    const selectCurrentLocation = () => {
+        if (!currentPosition) {
+            setMessage('현위치를 확인하고 있어요. 잠시 후 다시 시도해주세요.')
+            return
+        }
+
+        const setter = activeField === 'origin' ? setOrigin : setDestination
+        const place = toCurrentLocation({
+            lat: currentPosition.latitude,
+            lng: currentPosition.longitude,
+            accuracy: currentPosition.accuracy,
+        })
+
+        setter({ text: place.placeName, place })
+        setResults([])
+        setMessage('')
+    }
+
+    // 출발지를 안 정했으면 현위치를 출발지로 대신 사용
+    const canSearchRoute = hasRouteLocation(origin.place) && hasRouteLocation(destination.place)
+
+    const toRoutePoint = (place) => ({
+        lat: place.latitude,
+        lng: place.longitude,
+        name: place.placeName,
+    })
 
     const handleSearchRoute = () => {
         if (!canSearchRoute) return
-        const originLocation = hasSelectedLocation(origin.place)
-            ? { lat: origin.place.latitude, lng: origin.place.longitude }
-            : { lat: currentPosition.latitude, lng: currentPosition.longitude }
 
         navigate('/route-compare', {
             state: {
-                origin: originLocation,
-                destination: {
-                    lat: destination.place.latitude,
-                    lng: destination.place.longitude,
-                    name: destination.place.placeName,
-                    address: destination.place.address,
-                },
+                origin: toRoutePoint(origin.place),
+                destination: toRoutePoint(destination.place),
             },
         })
+
+    }
+
+    const swapRouteFields = () => {
+        setOrigin(destination)
+        setDestination(origin)
+        setActiveField((field) => field === 'origin' ? 'destination' : 'origin')
+        setResults([])
+        setMessage('')
     }
 
     const homeFavorite = favorites.find((favorite) => favorite.placeType === 'home')
@@ -154,8 +182,8 @@ function SearchPage() {
             <div className={styles.searchBar}>
                 <div className={styles.searchForm}>
                     {[
-                        { field: 'origin', dotClass: styles.dotOrigin, placeholder: '출발지 입력 (미입력 시 현위치)', value: origin },
-                        { field: 'destination', dotClass: styles.dotDestination, placeholder: '목적지 입력', value: destination },
+                        { field: 'origin', dotClass: styles.dotOrigin, placeholder: '출발지 입력', value: origin },
+                        { field: 'destination', dotClass: styles.dotDestination, placeholder: '도착지 입력', value: destination },
                     ].map(({ field, dotClass, placeholder, value }) => (
                         <div key={field} className={styles.inputRow}>
                             <span className={dotClass} aria-hidden="true" />
@@ -170,33 +198,57 @@ function SearchPage() {
                                 onCompositionEnd={() => { composingRef.current = false }}
                             />
                             {value.text && (
-                                <button type="button" className={styles.clearBtn} aria-label="입력 지우기" onClick={() => changeField(field, '')}>
+                                <button
+                                    type="button"
+                                    className={styles.clearBtn}
+                                    aria-label="입력 지우기"
+                                    onClick={() => changeField(field, '')}
+                                >
                                     <IoClose size={16} />
                                 </button>
                             )}
                         </div>
                     ))}
                 </div>
-                <button
-                    type="button"
-                    className={styles.searchBtn}
-                    aria-label="경로 검색"
-                    disabled={!canSearchRoute}
-                    onClick={handleSearchRoute}
-                >
-                    <IoSearchOutline size={20} />
-                </button>
+
+                <div className={styles.routeActions}>
+                    <button
+                        type="button"
+                        className={styles.swapBtn}
+                        aria-label="출발지와 도착지 바꾸기"
+                        title="출발지와 도착지 바꾸기"
+                        onClick={swapRouteFields}
+                    >
+                        ⇅
+                    </button>
+
+                    <button
+                        type="button"
+                        className={styles.searchBtn}
+                        aria-label="경로 검색"
+                        title="경로 검색"
+                        disabled={!canSearchRoute}
+                        onClick={handleSearchRoute}
+                    >
+                        <IoSearchOutline size={20} />
+                    </button>
+                </div>
             </div>
+
+            <button
+                type="button"
+                className={styles.currentLocationBtn}
+                onClick={selectCurrentLocation}
+                disabled={!currentPosition}
+            >
+                <FaLocationDot size={15} />
+                {activeField === 'origin'
+                    ? '출발지를 현위치로 설정'
+                    : '도착지를 현위치로 설정'}
+            </button>
 
             <div className={`${styles.content} hide-scrollbar`}>
             {mapError && <p role="alert">{mapError} 새로고침 후 다시 시도해주세요.</p>}
-            {!location.state?.placeType&&<section style={{padding:'14px 18px',background:'#edf7f5',borderRadius:12,marginBottom:16}}>
-                <strong>경로 비교 예시</strong>
-                <p style={{fontSize:12,color:'#526b70'}}>서울의 검증 구간을 실제로 계산해 볼 수 있어요.</p>
-                <button type="button" style={{padding:'9px 14px',background:'white',border:'1px solid #a9cfc9',borderRadius:8,cursor:'pointer'}} onClick={()=>navigate('/route-compare',{state:{
-                    origin:{lng:127.0331208,lat:37.5110356,name:'예시 출발지'},destination:{lng:127.0380034,lat:37.5011924,name:'예시 도착지'},departureAt:'2026-09-16T08:00:00+09:00'
-                }})}>예시 구간 A</button>
-            </section>}
             {results.length === 0 && !message && (
                 <div className={styles.shortcuts}>
                     <section>
@@ -249,6 +301,15 @@ function SearchPage() {
                             </ul>
                         </section>
                     )}
+                    {!location.state?.placeType && <section className={styles.exampleCard}>
+                        <strong>경로 비교 예시</strong>
+                        <p className={styles.exampleDesc}>서울의 검증 구간을 실제로 계산해 볼 수 있어요.</p>
+                        <button type="button" className={styles.exampleBtn} onClick={() => navigate('/route-compare', {
+                            state: {
+                                origin: { lng: 127.0331208, lat: 37.5110356, name: '예시 출발지' }, destination: { lng: 127.0380034, lat: 37.5011924, name: '예시 도착지' }, departureAt: '2026-09-16T08:00:00+09:00'
+                            }
+                        })}>예시 구간 A</button>
+                    </section>}
                 </div>
             )}
 
@@ -269,7 +330,7 @@ function SearchPage() {
                                     <span className={styles.resultAddress}>{result.road_address_name || result.address_name}</span>
                                     {distance != null && (
                                         <span className={styles.resultDistance}>
-                                            <FaLocationDot size={12} aria-hidden="true" /> 현재 위치에서 {formatDistance(distance)}
+                                            <FaLocationDot size={12} aria-hidden="true" /> 현위치에서 {formatDistance(distance)}
                                         </span>
                                     )}
                                 </button>
